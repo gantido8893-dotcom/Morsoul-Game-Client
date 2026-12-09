@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import time
+import uuid
 from pathlib import Path
 
 from morsoul_core import savestore
@@ -166,6 +167,39 @@ def _to_canonical(s: dict) -> dict:
     return m
 
 
+def _reseal_payload(pl: dict) -> str:
+    """Serialize a checkpoint payload and recompute its stateHash and HMAC seal."""
+    new_payload_str = json.dumps(pl, separators=(",", ":"), ensure_ascii=False)
+    canon = _canonicalize(_to_canonical(pl))
+    state_hash = hashlib.sha256(canon.encode("utf-8")).hexdigest()
+    seal_msg = f"{pl.get('profileId') or 'local'}:{int(pl.get('saveVersion', 4))}:{state_hash}".encode("utf-8")
+    seal = hmac.new(_SEAL_KEY, seal_msg, hashlib.sha256).hexdigest()
+    return json.dumps(
+        {"payload": new_payload_str, "stateHash": state_hash, "seal": seal},
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+
+
+def ensure_checkpoint_profile_id(content: str) -> tuple[str, bool]:
+    """Assign a unique UUID profileId when missing or 'local', and re-seal."""
+    try:
+        outer = json.loads(content)
+        payload_str = outer.get("payload")
+        if not payload_str:
+            return content, False
+        pl = json.loads(payload_str)
+        pid = (pl.get("profileId") or "").strip()
+        if pid and pid.lower() != "local":
+            return content, False
+
+        pl["profileId"] = str(uuid.uuid4())
+        return _reseal_payload(pl), True
+    except Exception as exc:
+        log.warning("Failed to assign checkpoint profileId: %s", exc)
+        return content, False
+
+
 def repair_checkpoint_scene(content: str) -> tuple[str, bool]:
     """If checkpointSceneName is 'Title' or empty, restore it from currentSceneId and re-seal."""
     try:
@@ -187,17 +221,7 @@ def repair_checkpoint_scene(content: str) -> tuple[str, bool]:
                 target_scene = _CASE_FALLBACK_SCENE.get(case_num, "Hub_LowerMarket")
 
         pl["checkpointSceneName"] = target_scene
-        new_payload_str = json.dumps(pl, separators=(",", ":"), ensure_ascii=False)
-        canon = _canonicalize(_to_canonical(pl))
-        state_hash = hashlib.sha256(canon.encode("utf-8")).hexdigest()
-        seal_msg = f"{pl.get('profileId') or 'local'}:{int(pl.get('saveVersion', 4))}:{state_hash}".encode("utf-8")
-        seal = hmac.new(_SEAL_KEY, seal_msg, hashlib.sha256).hexdigest()
-        repaired = json.dumps(
-            {"payload": new_payload_str, "stateHash": state_hash, "seal": seal},
-            separators=(",", ":"),
-            ensure_ascii=False,
-        )
-        return repaired, True
+        return _reseal_payload(pl), True
     except Exception as exc:
         log.warning("Failed to repair checkpoint scene: %s", exc)
         return content, False
@@ -234,7 +258,8 @@ def sync_checkpoints_to_user_db(db_path: Path, user_id: str) -> None:
         try:
             content = cp_path.read_text("utf-8")
             content, repaired = repair_checkpoint_scene(content)
-            if repaired:
+            content, assigned_id = ensure_checkpoint_profile_id(content)
+            if repaired or assigned_id:
                 cp_path.write_text(content, encoding="utf-8")
             data = json.loads(content)
             payload_str = data.get("payload")
