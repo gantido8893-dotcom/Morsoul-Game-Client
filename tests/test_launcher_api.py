@@ -140,7 +140,10 @@ async def test_network_refresh_once() -> None:
 
 
 @pytest.mark.asyncio
-async def test_integration_login_and_save(make_client) -> None:
+async def test_integration_login_and_save(request: pytest.FixtureRequest) -> None:
+    if "make_client" not in request.fixturenames:
+        pytest.skip("make_client fixture requires morsoul-server test environment")
+    make_client = request.getfixturevalue("make_client")
     server = await make_client(save_hmac_key=KEY_B64)
     transport = httpx.ASGITransport(app=server.app, raise_app_exceptions=False)
     tokens = MemoryTokenStore()
