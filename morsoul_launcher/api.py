@@ -163,14 +163,14 @@ class ApiClient:
             message = str(err.get("message") or message)
             details = err.get("details")
         except Exception:
-            pass
-        if resp.status_code == 429 or code == "RATE_LIMITED":
-            raise RateLimitedError(resp.status_code, code, message, details, retry_after)
-        if resp.status_code == 401 or code == "INVALID_SESSION":
-            raise AuthError(resp.status_code, code, message, details, retry_after)
-        if resp.status_code == 409 and code == "REVISION_CONFLICT":
-            raise ConflictError(resp.status_code, code, message, details)
-        raise ApiError(resp.status_code, code, message, details, retry_after)
+            if resp.status_code == 429 or code == "RATE_LIMITED":
+                pass
+                raise RateLimitedError(resp.status_code, code, message, details, retry_after)
+            if resp.status_code == 401 or code == "INVALID_SESSION":
+                raise AuthError(resp.status_code, code, message, details, retry_after)
+            if resp.status_code == 409 and code == "REVISION_CONFLICT":
+                raise ConflictError(resp.status_code, code, message, details)
+            raise ApiError(resp.status_code, code, message, details, retry_after)
 
     async def _request(
         self,
